@@ -110,9 +110,10 @@ def test_batch_review_read_bounds_do_not_download_task_review_records():
 
 def test_split_workflow_storage_routes_archive_reads_and_writes():
     main, backup = MagicMock(), MagicMock()
-    database = SimpleNamespace(mongo_db=main, workflow_archive_db=backup, engine=None)
+    database = SimpleNamespace(mongo_db=main, workflow_archive_db=backup, engine=None,
+                               workflow_collection_name="workflow_records_staging")
     store = WorkflowStore(database)
-    main_records = main['workflow_records']
+    main_records = main["workflow_records_staging"]
     archived_records = backup['workflow_records']
 
     store.save_many('projection-history', [{'id': 'old-projection'}])

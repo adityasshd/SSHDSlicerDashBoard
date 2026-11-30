@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     mongo_main_uri: str | None = None
     mongo_backup_uri: str | None = None
     mongo_workflow_split: bool = False
+    mongo_main_workflow_collection: str = "workflow_records"
     timezone: str = Field(default='Asia/Kolkata', description=
         'Canonical timezone for date normalization')
     request_timeout: int = Field(default=30, description=

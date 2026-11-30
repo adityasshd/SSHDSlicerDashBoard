@@ -32,6 +32,7 @@ class DatabaseManager:
         self.mongo_client = None
         self.mongo_db = None
         self.workflow_archive_db = None
+        self.workflow_collection_name = "workflow_records"
         mongo_url = getattr(self.settings, 'mongo_uri', None) or (
             self.settings.database_url if self.settings.database_url and (
                 self.settings.database_url.startswith('mongodb://') or 
@@ -44,6 +45,7 @@ class DatabaseManager:
             backup_url = self.settings.mongo_backup_uri
             if not mongo_url or not backup_url:
                 raise ValueError('Workflow storage split requires MONGO_MAIN_URI and MONGO_BACKUP_URI')
+            self.workflow_collection_name = self.settings.mongo_main_workflow_collection
             self.mongo_client = self._mongo_client(mongo_url)
             self.mongo_db = self.mongo_client['slicing_dashboard']
             self.workflow_archive_db = self._mongo_client(backup_url)['slicing_dashboard']

@@ -179,7 +179,7 @@ def _archive_states(store, start, end):
                           "bench": "$_id.bench", "completedPeak": 1,
                           "statuses": 1}},
         ]
-        return list(store.mongo["workflow_records"].aggregate(
+        return list(store.mongo[getattr(store, "collection_name", "workflow_records")].aggregate(
             pipeline, allowDiskUse=True, maxTimeMS=30000))
     grouped = {}
     for row in parsed:

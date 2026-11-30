@@ -50,7 +50,8 @@ def storage_health(database, env_path=None):
             phase = 'reads'
             for name in COLLECTIONS:
                 try:
-                    count = database.mongo_db[name].estimated_document_count(maxTimeMS=1500)
+                    collection = getattr(database, "workflow_collection_name", name) if name == "workflow_records" else name
+                    count = database.mongo_db[collection].estimated_document_count(maxTimeMS=1500)
                     report['collections'][name] = {'documents': count}
                 except Exception as error:
                     report['collections'][name] = safe_error(error)

@@ -46,9 +46,11 @@ class WorkflowStore:
     inbox/history on a serverless instance. Source versions are insert-only.
     """
     archive_mongo = None
+    collection_name = "workflow_records"
 
     def __init__(self, database=None, path=None, *, initialize=True):
         self.mongo = getattr(database, "mongo_db", None)
+        self.collection_name = getattr(database, "workflow_collection_name", "workflow_records")
         self.archive_mongo = getattr(database, "workflow_archive_db", None)
         self.engine = getattr(database, "engine", None)
         if path is None:
@@ -69,7 +71,7 @@ class WorkflowStore:
                 conn.execute(text("CREATE TABLE IF NOT EXISTS workflow_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL)"))
         if self.mongo is not None:
             index = [('kind', 1), ('instance', 1), ('sort_at', -1)]
-            self.mongo['workflow_records'].create_index(index)
+            self.mongo[self.collection_name].create_index(index)
             if self.archive_mongo is not None:
                 self.archive_mongo['workflow_records'].create_index(index)
         elif self.engine is not None:
@@ -106,7 +108,7 @@ class WorkflowStore:
     def _collection(self, kind):
         if kind in ARCHIVE_KINDS and self.archive_mongo is not None:
             return self.archive_mongo['workflow_records']
-        return self.mongo['workflow_records']
+        return self.mongo[self.collection_name]
 
     def _sqlite(self):
         return sqlite3.connect(self.path, timeout=20)
@@ -191,7 +193,7 @@ class WorkflowStore:
 
     def unread_count(self, instance):
         if self.mongo is not None:
-            collection = self.mongo['workflow_records']
+            collection = self.mongo[self.collection_name]
             total = collection.count_documents({'kind': 'notification', 'instance': instance})
             read = collection.count_documents({'kind': 'notification-read', 'instance': instance})
             return max(0, total - read)
@@ -205,7 +207,7 @@ class WorkflowStore:
 
     def members(self, instance):
         if self.mongo is not None:
-            return sorted(value for value in self.mongo['workflow_records'].distinct('member',
+            return sorted(value for value in self.mongo[self.collection_name].distinct('member',
                 {'kind': 'event', 'instance': instance}) if value)
         field = "payload::jsonb ->> 'member'" if self.engine is not None else "json_extract(payload, '$.member')"
         scope = "payload::jsonb ->> 'instance'" if self.engine is not None else "json_extract(payload, '$.instance')"
@@ -219,7 +221,7 @@ class WorkflowStore:
 
     def get(self, identifier):
         if self.mongo is not None:
-            row = self.mongo['workflow_records'].find_one({'_id': identifier})
+            row = self.mongo[self.collection_name].find_one({'_id': identifier})
             return json.loads(row['payload']) if row else None
         if self.engine is not None:
             from sqlalchemy import text
@@ -294,7 +296,7 @@ class WorkflowStore:
         if self.mongo is not None:
             from pymongo.errors import DuplicateKeyError
             try:
-                row = self.mongo['workflow_records'].find_one_and_update(
+                row = self.mongo[self.collection_name].find_one_and_update(
                     {'_id': identifier, '$or': [{'expires': {'$lte': now}}, {'expires': {'$exists': False}}]},
                     {'$set': {'kind': 'lease', 'payload': encoded(payload), 'expires': expires, 'owner': owner}}, upsert=True)
                 return row is None or row.get('expires', '') <= now
@@ -317,7 +319,7 @@ class WorkflowStore:
         identifier = f'lease:{instance}'
         payload = {'instance': instance, 'owner': owner, 'expires': utc_now()}
         if self.mongo is not None:
-            self.mongo['workflow_records'].update_one({'_id': identifier, 'owner': owner},
+            self.mongo[self.collection_name].update_one({'_id': identifier, 'owner': owner},
                 {'$set': {'payload': encoded(payload), 'expires': payload['expires']}})
         else:
             owner_field = "payload::jsonb ->> 'owner'" if self.engine is not None else "json_extract(payload, '$.owner')"
@@ -390,7 +392,7 @@ class WorkflowStore:
                 if end:
                     query['display_date']['$lte'] = end
             rows = self._chart_records(query) if chart_only else (
-                json.loads(row['payload']) for row in self.mongo['workflow_records']
+                json.loads(row['payload']) for row in self.mongo[self.collection_name]
                 .find(query, {'payload': 1}).batch_size(100))
         else:
             rows = self.records('event', instance)
