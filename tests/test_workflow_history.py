@@ -108,6 +108,26 @@ def test_batch_review_read_bounds_do_not_download_task_review_records():
     assert projection == {'payload': 1}
 
 
+def test_split_workflow_storage_routes_archive_reads_and_writes():
+    main, backup = MagicMock(), MagicMock()
+    database = SimpleNamespace(mongo_db=main, workflow_archive_db=backup, engine=None)
+    store = WorkflowStore(database)
+    main_records = main['workflow_records']
+    archived_records = backup['workflow_records']
+
+    store.save_many('projection-history', [{'id': 'old-projection'}])
+    store.save('event', 'event', {'id': 'event'}, replace=True)
+    archived_records.bulk_write.assert_called_once()
+    main_records.update_one.assert_called_once()
+    main_records.bulk_write.assert_not_called()
+    archived_records.update_one.assert_not_called()
+
+    archived_records.find.return_value.batch_size.return_value = []
+    assert store.batch_review_records('observation', 'scope') == []
+    archived_records.find.assert_called_once()
+    main_records.find.assert_not_called()
+
+
 def test_unchanged_batch_approvals_skip_repeated_publication(tmp_path):
     history, _ = service(tmp_path, requests=[])
     row = review('same', day=13, status='batch_completed')

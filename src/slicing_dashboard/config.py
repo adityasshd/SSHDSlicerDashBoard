@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     slicer_admin_password: str | None = Field(None, env='SLICER_ADMIN_PASSWORD')
     database_url: str | None = Field(None, env='DATABASE_URL')
     mongo_uri: str | None = Field(None, env='MONGO_URI')
+    mongo_main_uri: str | None = None
+    mongo_backup_uri: str | None = None
+    mongo_workflow_split: bool = False
     timezone: str = Field(default='Asia/Kolkata', description=
         'Canonical timezone for date normalization')
     request_timeout: int = Field(default=30, description=
@@ -62,4 +65,7 @@ class Settings(BaseSettings):
 
 def get_settings() ->Settings:
     """Get application settings (singleton-like via module-level cache)."""
-    return Settings()
+    settings = Settings()
+    if settings.mongo_workflow_split:
+        settings.mongo_uri = settings.mongo_main_uri
+    return settings

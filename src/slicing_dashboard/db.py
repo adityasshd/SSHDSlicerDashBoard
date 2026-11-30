@@ -31,27 +31,25 @@ class DatabaseManager:
         # ── 1. MongoDB Atlas Initialization ─────────────────────────
         self.mongo_client = None
         self.mongo_db = None
+        self.workflow_archive_db = None
         mongo_url = getattr(self.settings, 'mongo_uri', None) or (
             self.settings.database_url if self.settings.database_url and (
                 self.settings.database_url.startswith('mongodb://') or 
                 self.settings.database_url.startswith('mongodb+srv://')
             ) else None
         )
-        if mongo_url:
+        split_enabled = getattr(self.settings, 'mongo_workflow_split', False)
+        if split_enabled:
+            mongo_url = self.settings.mongo_main_uri
+            backup_url = self.settings.mongo_backup_uri
+            if not mongo_url or not backup_url:
+                raise ValueError('Workflow storage split requires MONGO_MAIN_URI and MONGO_BACKUP_URI')
+            self.mongo_client = self._mongo_client(mongo_url)
+            self.mongo_db = self.mongo_client['slicing_dashboard']
+            self.workflow_archive_db = self._mongo_client(backup_url)['slicing_dashboard']
+        elif mongo_url:
             try:
-                import pymongo
-                # Server selection alone does not bound reads/writes on an
-                # established socket. A stalled workflow write otherwise holds
-                # the refresh lock indefinitely and prevents process shutdown.
-                self.mongo_client = pymongo.MongoClient(
-                    mongo_url,
-                    serverSelectionTimeoutMS=MONGO_CONNECTION_TIMEOUT_MS,
-                    connectTimeoutMS=MONGO_CONNECTION_TIMEOUT_MS,
-                    waitQueueTimeoutMS=MONGO_CONNECTION_TIMEOUT_MS,
-                    socketTimeoutMS=MONGO_OPERATION_TIMEOUT_MS,
-                    timeoutMS=MONGO_OPERATION_TIMEOUT_MS,
-                )
-                # Default database name 'slicing_dashboard'
+                self.mongo_client = self._mongo_client(mongo_url)
                 self.mongo_db = self.mongo_client['slicing_dashboard']
             except Exception as e:
                 print(f"Warning: Failed to initialize MongoDB: {e}")
@@ -69,6 +67,19 @@ class DatabaseManager:
                 self.engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
             except Exception:
                 self.engine = None
+
+    @staticmethod
+    def _mongo_client(uri):
+        import pymongo
+
+        return pymongo.MongoClient(
+            uri,
+            serverSelectionTimeoutMS=MONGO_CONNECTION_TIMEOUT_MS,
+            connectTimeoutMS=MONGO_CONNECTION_TIMEOUT_MS,
+            waitQueueTimeoutMS=MONGO_CONNECTION_TIMEOUT_MS,
+            socketTimeoutMS=MONGO_OPERATION_TIMEOUT_MS,
+            timeoutMS=MONGO_OPERATION_TIMEOUT_MS,
+        )
 
     def is_connected(self) -> bool:
         """Check if MongoDB or PostgreSQL database is available and responsive."""

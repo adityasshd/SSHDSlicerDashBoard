@@ -15,6 +15,7 @@ from slicing_dashboard.processing.daily_work import instant
 from slicing_dashboard.processing.daily_work_source import DailyWorkSource
 
 LOCK = RLock()
+ARCHIVE_KINDS = frozenset({'observation', 'projection-history'})
 ENDPOINTS = {
     "batch-review": "/api/review/reviewed-batches",
     "batch-review-returns": "/api/review/reviewed-batches",
@@ -44,8 +45,11 @@ class WorkflowStore:
     Configured database failures propagate; do not silently create a divergent
     inbox/history on a serverless instance. Source versions are insert-only.
     """
+    archive_mongo = None
+
     def __init__(self, database=None, path=None, *, initialize=True):
         self.mongo = getattr(database, "mongo_db", None)
+        self.archive_mongo = getattr(database, "workflow_archive_db", None)
         self.engine = getattr(database, "engine", None)
         if path is None:
             from slicing_dashboard.config import DATA_DIR
@@ -53,6 +57,7 @@ class WorkflowStore:
         self.path = Path(path)
         if not initialize:
             self.mongo = self._chart_database(self.mongo)
+            self.archive_mongo = self._chart_database(self.archive_mongo)
             return  # Chart reads must not run schema/index writes or acquire capture locks.
         if self.mongo is None and self.engine is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +68,10 @@ class WorkflowStore:
             with self.engine.begin() as conn:
                 conn.execute(text("CREATE TABLE IF NOT EXISTS workflow_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL)"))
         if self.mongo is not None:
-            self.mongo['workflow_records'].create_index([('kind', 1), ('instance', 1), ('sort_at', -1)])
+            index = [('kind', 1), ('instance', 1), ('sort_at', -1)]
+            self.mongo['workflow_records'].create_index(index)
+            if self.archive_mongo is not None:
+                self.archive_mongo['workflow_records'].create_index(index)
         elif self.engine is not None:
             from sqlalchemy import text
             with self.engine.begin() as conn:
@@ -92,7 +100,13 @@ class WorkflowStore:
         from copy import copy
         reader = copy(self)
         reader.mongo = self._chart_database(self.mongo)
+        reader.archive_mongo = self._chart_database(self.archive_mongo)
         return reader
+
+    def _collection(self, kind):
+        if kind in ARCHIVE_KINDS and self.archive_mongo is not None:
+            return self.archive_mongo['workflow_records']
+        return self.mongo['workflow_records']
 
     def _sqlite(self):
         return sqlite3.connect(self.path, timeout=20)
@@ -101,7 +115,7 @@ class WorkflowStore:
         record = self._record(identifier, kind, payload)
         if self.mongo is not None:
             operator = "$set" if replace else "$setOnInsert"
-            self.mongo["workflow_records"].update_one({"_id": identifier}, {operator: record}, upsert=True)
+            self._collection(kind).update_one({"_id": identifier}, {operator: record}, upsert=True)
         elif self.engine is not None:
             from sqlalchemy import text
             conflict = "DO UPDATE SET payload=EXCLUDED.payload" if replace else "DO NOTHING"
@@ -136,7 +150,7 @@ class WorkflowStore:
         if self.mongo is not None:
             from pymongo.errors import DuplicateKeyError
             try:
-                result = self.mongo['workflow_records'].update_one(
+                result = self._collection(kind).update_one(
                     {'_id': identifier, '$or': [{'sort_at': {'$lte': stamp}}, {'sort_at': {'$exists': False}}]},
                     {'$set': record}, upsert=True)
                 return bool(result.modified_count or result.matched_count or result.upserted_id)
@@ -161,7 +175,7 @@ class WorkflowStore:
         if self.mongo is not None:
             from pymongo import UpdateOne
             operator = '$set' if replace else '$setOnInsert'
-            self.mongo['workflow_records'].bulk_write([
+            self._collection(kind).bulk_write([
                 UpdateOne({'_id': record['id']}, {operator: record}, upsert=True) for record in records], ordered=False)
         elif self.engine is not None:
             from sqlalchemy import text
@@ -233,7 +247,7 @@ class WorkflowStore:
                 if filters.get('end'): query['display_date']['$lte'] = filters['end']
             if filters.get('search'):
                 query['search_text'] = {'$regex': re.escape(filters['search'].casefold())}
-            collection = self.mongo['workflow_records']
+            collection = self._collection(kind)
             total = collection.count_documents(query)
             rows = collection.find(query).sort([('sort_at', -1), ('_id', -1)]).skip((page - 1) * page_size).limit(page_size)
             return [json.loads(row['payload']) for row in rows], total
@@ -326,7 +340,7 @@ class WorkflowStore:
                     query['display_date']['$gte'] = start
                 if end:
                     query['display_date']['$lte'] = end
-            return [json.loads(row["payload"]) for row in self.mongo["workflow_records"].find(query, {"payload": 1})
+            return [json.loads(row["payload"]) for row in self._collection(kind).find(query, {"payload": 1})
                     .batch_size(100)]
         if self.engine is not None:
             from sqlalchemy import text
@@ -339,7 +353,7 @@ class WorkflowStore:
             return [row for row in decoded if instance is None or row.get('instance') == instance]
 
     def _chart_records(self, query):
-        collection = self.mongo['workflow_records']
+        collection = self._collection(query['kind'])
         rows = [row['chart'] for row in collection.find({**query, 'chart_version': 1},
                                                        {'chart': 1}).batch_size(1000)]
         # Existing installations remain correct before projection backfill.
@@ -358,7 +372,7 @@ class WorkflowStore:
         if self.mongo is not None:
             prefix = instance + ':batch-review:'
             query = {'kind': kind, '_id': {'$gte': prefix, '$lt': prefix + '\uffff'}}
-            return [json.loads(row['payload']) for row in self.mongo['workflow_records']
+            return [json.loads(row['payload']) for row in self._collection(kind)
                     .find(query, {'payload': 1}).batch_size(100)]
         return [row for row in self.records(kind) if row.get('source') == 'batch-review'
                 and (row.get('source_instance') or row.get('instance')) == instance]
