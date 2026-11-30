@@ -122,8 +122,9 @@ def frame_payload(frame, kind):
     # queue. Carry partial-coverage metadata to the chart and KPI instead.
     fail_keys = ('chart_error', 'pending_error') + (
         () if kind == 'assigned' else ('assignment_errors',))
-    if any(frame.attrs.get(key) for key in fail_keys):
-        raise ValueError('Chart source unavailable')
+    for key in fail_keys:
+        if frame.attrs.get(key):
+            raise ValueError(f'Chart source unavailable ({key}: {frame.attrs[key]})')
     from slicing_dashboard.plots.guardrails import checked_frame
     required = (['User', 'Completed Duration'] if kind == 'completion' else
                 ['User', 'Total Batches'] if kind == 'rework' else ['User', 'Stage', 'Duration'])

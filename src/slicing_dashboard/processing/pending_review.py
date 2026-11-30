@@ -3,10 +3,12 @@ from concurrent.futures import Future
 from copy import deepcopy
 from datetime import datetime, timezone
 from math import isfinite
+import logging
 from threading import Lock
 from time import monotonic
 
 import pandas as pd
+import httpx
 
 from slicing_dashboard.management.periods import today_iso
 from slicing_dashboard.processing.daily_work import UPSTREAM
@@ -15,6 +17,7 @@ from slicing_dashboard.runtime import ReadExecutor as ThreadPoolExecutor
 
 STAGES = (('leader', 'Pending Leader'), ('auditor', 'Pending Auditor'), ('admin', 'Pending Admin'))
 _INITIALIZE = Lock()
+log = logging.getLogger(__name__)
 
 
 def current_review_end():
@@ -77,6 +80,25 @@ def fetch_efficiency_items(scraper, end):
 
 
 def fetch_items(scraper, end, *, task_records=None):
+    """Retry a transient failure once, rebuilding every queue and its timings."""
+    from slicing_dashboard.processing.review_timing import ReviewInventoryChanged
+    for attempt in range(2):
+        records = []
+        try:
+            items = _fetch_items_once(scraper, end, task_records=records)
+        except (httpx.TransportError, httpx.HTTPStatusError, ReviewInventoryChanged) as error:
+            retryable = (not isinstance(error, httpx.HTTPStatusError)
+                         or error.response.status_code in (408, 429, 500, 502, 503, 504))
+            if attempt or not retryable:
+                raise
+            log.warning('Retrying current review inventory after %s', type(error).__name__)
+            continue
+        if task_records is not None:
+            task_records.extend(records)
+        return items
+
+
+def _fetch_items_once(scraper, end, *, task_records=None):
     """Build current review inventory from complete, explicitly staged task queues.
 
     The efficiency aggregate can retain Leader hours for tasks already awaiting
@@ -84,7 +106,7 @@ def fetch_items(scraper, end, *, task_records=None):
     ``end`` is the cache's calendar boundary, not a filter on pending tasks.
     """
     from slicing_dashboard.processing.current_queue import fetch_queue
-    from slicing_dashboard.processing.review_timing import recover_review_durations
+    from slicing_dashboard.processing.review_timing import recover_review_durations, ReviewInventoryChanged
     if not scraper.is_authenticated and not scraper.login():
         raise ConnectionError('Review inventory login failed')
     statuses = ('slice_submitted', 'slice_pending_auditor_review', 'slice_pending_admin_review')
@@ -95,7 +117,7 @@ def fetch_items(scraper, end, *, task_records=None):
         for task in tasks:
             identity = str(task['id'])
             if identity in seen:
-                raise ValueError('Task appears in multiple review stages; retry capture')
+                raise ReviewInventoryChanged('Task appears in multiple review stages; retry capture')
             seen.add(identity)
             tasks_by_stage.append((field, task))
     recovered = recover_review_durations(scraper, [task for _, task in tasks_by_stage])
@@ -154,6 +176,7 @@ class PendingReviewCapture:
             result = {'items': items, 'tasks': task_records, 'end': end, 'clock': monotonic(),
                       'captured_at': datetime.now(timezone.utc).isoformat(), 'error': None}
         except Exception as error:
+            log.exception('Current review inventory capture failed')
             result = {'items': [], 'end': end, 'captured_at': None, 'error': type(error).__name__}
         with self.lock:
             superseded = generation != self.generation

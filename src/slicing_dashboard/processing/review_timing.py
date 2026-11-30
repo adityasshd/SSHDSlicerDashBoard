@@ -5,6 +5,10 @@ from slicing_dashboard.processing.daily_work_source import DailyWorkSource
 from slicing_dashboard.runtime import ReadExecutor
 
 
+class ReviewInventoryChanged(ValueError):
+    """Queue membership changed while its duration evidence was being read."""
+
+
 def nonnegative(value):
     if value is None or isinstance(value, bool):
         raise ValueError('Missing review task timing')
@@ -88,7 +92,7 @@ def recover_review_durations(scraper, tasks):
                 or timing.get('status') != row.get('status')
                 or row.get('slicer_id') is None or timing.get('slicer_id') is None
                 or str(timing['slicer_id']) != str(row['slicer_id'])):
-            raise ValueError('Review task stage or owner changed; retry capture')
+            raise ReviewInventoryChanged('Review task stage or owner changed; retry capture')
         start, end = nonnegative(timing.get('start')), nonnegative(timing.get('end'))
         if end <= start:
             raise ValueError('Review task has no recoverable time range')
