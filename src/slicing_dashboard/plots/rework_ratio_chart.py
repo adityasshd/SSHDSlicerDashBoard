@@ -319,6 +319,13 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
                  [["Total", 'Total', format_seconds(grand_total * 3600)]])
     users.append("<b>Total</b>")
     settlement = frame.attrs.get("settlement_rework", False)
+    unknown_unavailable = frame.attrs.get("settlement_unknown_unavailable", False)
+    if unknown_unavailable:
+        unknown = tiers.index("Unknown")
+        for index in range(len(users)):
+            hours[index][unknown] = None
+            labels[index][unknown] = "—"
+            hover[index][unknown][2] = "Approved slicing total unavailable"
     missing_three_plus = set(frame.attrs.get("settlement_missing_three_plus", []))
     if missing_three_plus:
         three_plus = tiers.index("3+ Reworks")
@@ -345,7 +352,7 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         "metric": "verified_video_duration_seconds_by_observed_lifetime_return_tier",
         "verified_total_seconds": sum(totals) * 3600,
         "tier_duration_seconds": [value * 3600 for value in totals],
-        "unknown_duration_seconds": totals[-1] * 3600,
+        "unknown_duration_seconds": None if unknown_unavailable else totals[-1] * 3600,
         "attribution": ("settlement_preview_0_to_2" if settlement else
                         "archived_batch_candidates" if completion_state == "Completed" else
                         "unique_live_queue_batch_candidates"),

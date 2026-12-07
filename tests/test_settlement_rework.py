@@ -49,14 +49,13 @@ def test_preview_retains_raw_locked_slicing_seconds_for_lower_tiers():
 def test_completed_view_preserves_legacy_three_plus_and_rebalances_unknown():
     request = {"id": "one", "start": START, "end": END, "settlement_rework": {
         "captured_at": STAMP, "seconds": {"A": [15, 30, 20], "B": [20, 0, 0]},
+        "approved_seconds": {"A": 100, "Inactive": 0},
     }}
     amounts = {"A": dict(zip(TIERS, (10, 0, 30, 7, 50), strict=True))}
     frame = pd.DataFrame(_state_rows(amounts, "Completed"))
     saved = {"available": True, "request_id": "one", "captured_at": STAMP,
              "data": frame_payload(frame, "rework")}
-    evidence = {"available": True, "start": START, "end": END,
-                "rows": [{"User": "A", "seconds": 100}, {"User": "Inactive", "seconds": 0}]}
-    merged, live = with_settlement_rework(request, saved, None, evidence)
+    merged, live = with_settlement_rework(request, saved, None)
     chart, _ = render_panel("rework", request, merged, live, None, 0, [],
                             completion_state="Completed")
     assert chart.layout.meta["attribution"] == "settlement_preview_0_to_2"
@@ -66,11 +65,37 @@ def test_completed_view_preserves_legacy_three_plus_and_rebalances_unknown():
     assert list(chart.data[0].y) == ["A", "B", "<b>Total</b>"]
 
     stale = {**saved, "fallback": {"as_of_date": "2026-12-06", "requested_end": END}}
-    merged, live = with_settlement_rework(request, stale, None, None)
+    unavailable = deepcopy(request)
+    del unavailable["settlement_rework"]["approved_seconds"]
+    merged, live = with_settlement_rework(unavailable, stale, None)
     chart, _ = render_panel("rework", request, merged, live, None, 0, [],
                             completion_state="Completed")
     assert chart.layout.meta["verified_total_seconds"] == pytest.approx(85)
     assert chart.data[0].customdata[-1][3][-1] is None
+    assert chart.layout.meta["unknown_duration_seconds"] is None
+
+
+def test_approved_slicing_source_excludes_confirmed_errors_and_duplicate_account_rows():
+    manager = SimpleNamespace(settings=SimpleNamespace(efficiency_leader_id=101))
+    approved = {
+        "range": {"start_date": START, "end_date": END},
+        "scope": {"type": "group", "group_id": 101},
+        "summary": {"normal_completed_duration_seconds": 65, "error_confirmed_duration_seconds": 200},
+        "breakdowns": {"user_breakdown": [
+            {"user_id": 202, "normal_completed_duration_seconds": 65,
+             "error_confirmed_duration_seconds": 200},
+        ]},
+    }
+    assert settlement_rework.approved_completion_accounts(manager, approved, START, END, {202: "A"}) == [
+        {"user_id": 202, "username": "A", "seconds": 65},
+    ]
+    legacy = pd.DataFrame(_state_rows({"A": dict(zip(TIERS, (15, 30, 20, 0, 200), strict=True))}, "Completed"))
+    rows, _ = settlement_rework.merged_completed_rework(
+        legacy, {"seconds": {"A": [15, 30, 20]}, "approved_seconds": {"A": 65}})
+    assert rows[0]["Verified Tier Duration (hrs)"]["Unknown"] == 0
+    approved["breakdowns"]["user_breakdown"] *= 2
+    with pytest.raises(ValueError, match="Invalid approved slicing account"):
+        settlement_rework.approved_completion_accounts(manager, approved, START, END, {202: "A"})
 
 
 def test_saved_preview_uses_shared_roster_even_for_older_override_records(monkeypatch):

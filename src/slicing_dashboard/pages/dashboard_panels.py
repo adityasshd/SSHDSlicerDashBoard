@@ -166,6 +166,8 @@ def render_rework_hours(request, saved, live, selected, theme, completion_state=
                         hours[tier] += value
                 if set(frame['User']).issubset(frame.attrs.get('settlement_missing_three_plus', [])):
                     hours['3+ Reworks'] = None
+                if frame.attrs.get('settlement_unknown_unavailable'):
+                    hours['Unknown'] = None
         except (KeyError, TypeError, ValueError):
             hours = None
 
@@ -216,7 +218,7 @@ def period_completion(request, saved, live):
                       'tasks': row.get('Completed Tasks')} for row in frame.to_dict('records')]}
 
 
-def with_settlement_rework(request, saved, live, evidence):
+def with_settlement_rework(request, saved, live):
     """Use the same completed slicing tiers for the heatmap and overview."""
     import pandas as pd
 
@@ -224,16 +226,14 @@ def with_settlement_rework(request, saved, live, evidence):
     packet, _ = choose_packet(request, saved, live)
     exact_packet = packet if packet and not packet.get('fallback') else None
     frame = panel_frame(exact_packet) if exact_packet else pd.DataFrame()
-    if (not evidence or not evidence.get('available') or evidence.get('is_snapshot')
-            or (evidence.get('start'), evidence.get('end')) != (request['start'], request['end'])):
-        evidence = None
-    rows, missing_three_plus = merged_completed_rework(frame, evidence, settlement)
+    rows, missing_three_plus = merged_completed_rework(frame, settlement)
     if not rows:
         return saved, live
 
     merged = pd.DataFrame(rows)
     merged.attrs['settlement_rework'] = True
     merged.attrs['settlement_missing_three_plus'] = missing_three_plus
+    merged.attrs['settlement_unknown_unavailable'] = 'approved_seconds' not in settlement
     adjusted = {**(exact_packet or {}), 'available': True, 'request_id': request['id'],
                 'captured_at': settlement['captured_at'], 'data': frame_payload(merged, 'rework')}
     return (saved, adjusted) if exact_packet is not None and exact_packet is live else (adjusted, live)
@@ -414,13 +414,12 @@ def _register_panel(app, manager, roster, kind):
             return figure, visible_status(request, saved_completion, live_completion), overview
         # Rework tiers are now video durations with Unknown for unlinked work.
         # Completed is dated output; Pending Review is current inventory.
-        evidence = (period_completion(request, saved_completion, live_completion)
-                    if kind == 'rework' and completion_state == 'Completed'
-                    else None)
-        if kind == 'rework' and completion_state == 'Completed' and request.get('settlement_rework'):
-            saved, live = with_settlement_rework(request, saved, live, evidence)
-            # The merged packet already includes the independent completion residual.
-            evidence = None
+        evidence = None
+        if kind == 'rework' and completion_state == 'Completed':
+            if request.get('settlement_rework'):
+                saved, live = with_settlement_rework(request, saved, live)
+            else:
+                evidence = period_completion(request, saved_completion, live_completion)
         figure, _ = render_panel(kind, request, saved, live, selected, theme, roster,
                                  completion_state=completion_state,
                                  completed_evidence=evidence,
