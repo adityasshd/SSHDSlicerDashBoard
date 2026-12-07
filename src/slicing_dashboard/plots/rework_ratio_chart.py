@@ -314,13 +314,24 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
                   for tier, value in zip(tiers, totals)] +
                  [["Total", 'Total', format_seconds(grand_total * 3600)]])
     users.append("<b>Total</b>")
-    scope = ("Completed paid video · selected date range" if completion_state == "Completed"
-             else "Current pending Leader / Auditor / Admin review")
+    settlement = frame.attrs.get("settlement_rework", False)
+    missing_three_plus = set(frame.attrs.get("settlement_missing_three_plus", []))
+    if missing_three_plus:
+        three_plus = tiers.index("3+ Reworks")
+        if set(users[:-1]).issubset(missing_three_plus):
+            missing_three_plus.add(users[-1])
+        for index, user in enumerate(users):
+            if user in missing_three_plus:
+                hours[index][three_plus] = None
+                labels[index][three_plus] = "—"
+                hover[index][three_plus][2] = "Unavailable"
+    attribution = ("Settlement preview for 0–2 reworks"
+                   if settlement else "Observed lifetime batch returns · Unknown if unlinked")
     figure = intensity_chart(
         users, [*tiers, '<b>Total</b>'], {"Hours": (hours, labels)}, hover,
         "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>%{customdata[2]}"
-        "<br>Observed lifetime batch returns · Unknown if unlinked<extra></extra>",
-        "Rework intensity · video hours", is_dark,
+        f"<br>{attribution}<extra></extra>",
+        "Rework intensity · slicing hours" if settlement else "Rework intensity · video hours", is_dark,
         subtitle='', show_counts=False, total_column=True,
     )
     metadata = dict(figure.layout.meta or {})
@@ -331,8 +342,9 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         "verified_total_seconds": sum(totals) * 3600,
         "tier_duration_seconds": [value * 3600 for value in totals],
         "unknown_duration_seconds": totals[-1] * 3600,
-        "attribution": "archived_batch_candidates" if completion_state == "Completed"
-                       else "unique_live_queue_batch_candidates",
+        "attribution": ("settlement_preview_0_to_2" if settlement else
+                        "archived_batch_candidates" if completion_state == "Completed" else
+                        "unique_live_queue_batch_candidates"),
         "direct_task_to_batch_proof": False,
         "date_scope": "selected_period" if completion_state == "Completed" else "current_queue",
         "evidence_warnings": warnings,

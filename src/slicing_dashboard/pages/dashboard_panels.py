@@ -8,6 +8,7 @@ import dash_bootstrap_components as dbc
 
 from slicing_dashboard.reporting.dashboard_panels import (
     KINDS, capture_panel, saved_panel, latest_saved_panel, panel_frame, selected_summary,
+    frame_payload,
 )
 from slicing_dashboard.plots import (
     build_kpi_layout, build_individual_chart, build_rework_ratio_chart,
@@ -16,6 +17,9 @@ from slicing_dashboard.plots import (
 from slicing_dashboard.plots.guardrails import state_figure
 from slicing_dashboard.runtime import viewer_mode
 from slicing_dashboard.reporting.settlement_snapshots import manager_snapshot, period_for_range
+from slicing_dashboard.reporting.settlement_rework import (
+    merged_completed_rework, saved_completed_rework,
+)
 
 log = logging.getLogger(__name__)
 
@@ -160,6 +164,8 @@ def render_rework_hours(request, saved, live, selected, theme, completion_state=
                                 or not isfinite(value) or value < 0):
                             raise ValueError('Invalid tier duration')
                         hours[tier] += value
+                if set(frame['User']).issubset(frame.attrs.get('settlement_missing_three_plus', [])):
+                    hours['3+ Reworks'] = None
         except (KeyError, TypeError, ValueError):
             hours = None
 
@@ -208,6 +214,29 @@ def period_completion(request, saved, live):
             'is_snapshot': bool(fallback),
             'rows': [{'User': row['User'], 'seconds': row['Completed Duration'],
                       'tasks': row.get('Completed Tasks')} for row in frame.to_dict('records')]}
+
+
+def with_settlement_rework(request, saved, live, evidence):
+    """Use the same completed slicing tiers for the heatmap and overview."""
+    import pandas as pd
+
+    settlement = request['settlement_rework']
+    packet, _ = choose_packet(request, saved, live)
+    exact_packet = packet if packet and not packet.get('fallback') else None
+    frame = panel_frame(exact_packet) if exact_packet else pd.DataFrame()
+    if (not evidence or not evidence.get('available') or evidence.get('is_snapshot')
+            or (evidence.get('start'), evidence.get('end')) != (request['start'], request['end'])):
+        evidence = None
+    rows, missing_three_plus = merged_completed_rework(frame, evidence, settlement)
+    if not rows:
+        return saved, live
+
+    merged = pd.DataFrame(rows)
+    merged.attrs['settlement_rework'] = True
+    merged.attrs['settlement_missing_three_plus'] = missing_three_plus
+    adjusted = {**(exact_packet or {}), 'available': True, 'request_id': request['id'],
+                'captured_at': settlement['captured_at'], 'data': frame_payload(merged, 'rework')}
+    return (saved, adjusted) if exact_packet is not None and exact_packet is live else (adjusted, live)
 
 
 def overview_values(kind, request, saved, live, selected, theme, completion_state='All',
@@ -310,6 +339,9 @@ def register_dashboard_panels(app, manager, roster):
             return (dash.no_update, request,
                     *[{**packet, 'request_id': request['id']} if kind == 'pending'
                       else dash.no_update for kind in KINDS])
+        settlement = saved_completed_rework(manager, start, end)
+        if settlement is not None:
+            request['settlement_rework'] = settlement
         saved = []
         for kind in KINDS:
             packet = (saved_panel(manager, kind, start, end)
@@ -385,6 +417,10 @@ def _register_panel(app, manager, roster, kind):
         evidence = (period_completion(request, saved_completion, live_completion)
                     if kind == 'rework' and completion_state == 'Completed'
                     else None)
+        if kind == 'rework' and completion_state == 'Completed' and request.get('settlement_rework'):
+            saved, live = with_settlement_rework(request, saved, live, evidence)
+            # The merged packet already includes the independent completion residual.
+            evidence = None
         figure, _ = render_panel(kind, request, saved, live, selected, theme, roster,
                                  completion_state=completion_state,
                                  completed_evidence=evidence,
