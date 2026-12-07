@@ -98,12 +98,9 @@ def saved_completed_rework(manager, start, end):
         if (not record or record.get("period_start") != start or record.get("period_end") != end
                 or record.get("source") != ENDPOINT):
             return None
-        profile = store.get(f"{scope_key(manager)}:aliases") or {}
-        confirmed = profile.get("confirmed_aliases", {})
         by_person = defaultdict(lambda: [0.0, 0.0, 0.0])
         for account in record["accounts"]:
-            uid = account["user_id"]
-            name = confirmed.get(str(uid)) or _name(manager, uid, account["username"])
+            name = _name(manager, account["user_id"], account["username"])
             if name:
                 no_return, one_return, two_returns = account["seconds"]
                 for i, value in enumerate((no_return, one_return, two_returns)):

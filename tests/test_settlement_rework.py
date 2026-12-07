@@ -73,7 +73,7 @@ def test_completed_view_preserves_legacy_three_plus_and_rebalances_unknown():
     assert chart.data[0].customdata[-1][3][-1] is None
 
 
-def test_saved_preview_uses_explicit_confirmations_and_ignores_old_overrides(monkeypatch):
+def test_saved_preview_uses_shared_roster_even_for_older_override_records(monkeypatch):
     manager = SimpleNamespace(
         db=object(),
         scraper=SimpleNamespace(_base_url="https://upstream.example"),
@@ -83,15 +83,10 @@ def test_saved_preview_uses_explicit_confirmations_and_ignores_old_overrides(mon
     record = {
         "period_start": START, "period_end": END, "captured_at": STAMP,
         "source": settlement_rework.ENDPOINT, "aliases": {"202": "Old override"},
-        "accounts": [
-            {"user_id": 202, "username": "Account", "seconds": [3600, 30, 0]},
-            {"user_id": 203, "username": "Confirmed account", "seconds": [800, 0, 0]},
-        ],
+        "accounts": [{"user_id": 202, "username": "Account", "seconds": [3600, 30, 0]}],
     }
-    profile = {"confirmed_aliases": {"203": "Confirmed Name"}, "aliases": {"202": "Old override"}}
-    store = SimpleNamespace(mongo=object(), get=lambda key: profile if key.endswith(":aliases") else record)
     monkeypatch.setattr(settlement_rework, "WorkflowStore",
-                        lambda *args, **kwargs: store)
+                        lambda *args, **kwargs: SimpleNamespace(mongo=object(), get=lambda key: record))
     assert settlement_rework.saved_completed_rework(manager, START, END) == {
-        "captured_at": STAMP, "seconds": {"Roster Name": [3600, 30, 0], "Confirmed Name": [800, 0, 0]},
+        "captured_at": STAMP, "seconds": {"Roster Name": [3600, 30, 0]},
     }
