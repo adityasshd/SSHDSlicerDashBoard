@@ -296,10 +296,21 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         else:
             message = "Completed video duration unavailable for this period."
         return state_figure(message, is_dark)
+    if completion_state == "Completed":
+        by_user = {user: values for user, values in by_user.items() if any(values)}
+        if not by_user:
+            return state_figure("No completed slicing hours for the selection.", is_dark)
+    unknown = tiers.index("Unknown")
+    unknown_total = sum(values[unknown] for values in by_user.values())
+    unknown_unavailable = frame.attrs.get("settlement_unknown_unavailable", False)
+    visible_columns = list(range(len(tiers)))
+    if not unknown_unavailable and unknown_total == 0:
+        visible_columns.remove(unknown)
+    tiers = [tiers[column] for column in visible_columns]
     users = sorted(by_user, key=lambda name: (-sum(by_user[name]), str(name).casefold()))
     hours, labels, hover = [], [], []
     for user in users:
-        values = by_user[user]
+        values = [by_user[user][column] for column in visible_columns]
         row_total = sum(values)
         hours.append([*values, row_total])
         labels.append([format_seconds(value * 3600, compact=True) for value in [*values, row_total]])
@@ -314,13 +325,30 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
                   for tier, value in zip(tiers, totals)] +
                  [["Total", 'Total', format_seconds(grand_total * 3600)]])
     users.append("<b>Total</b>")
-    scope = ("Completed paid video · selected date range" if completion_state == "Completed"
-             else "Current pending Leader / Auditor / Admin review")
+    settlement = frame.attrs.get("settlement_rework", False)
+    if unknown_unavailable:
+        unknown = tiers.index("Unknown")
+        for index in range(len(users)):
+            hours[index][unknown] = None
+            labels[index][unknown] = "—"
+            hover[index][unknown][2] = "Approved slicing total unavailable"
+    missing_three_plus = set(frame.attrs.get("settlement_missing_three_plus", []))
+    if missing_three_plus:
+        three_plus = tiers.index("3+ Reworks")
+        if set(users[:-1]).issubset(missing_three_plus):
+            missing_three_plus.add(users[-1])
+        for index, user in enumerate(users):
+            if user in missing_three_plus:
+                hours[index][three_plus] = None
+                labels[index][three_plus] = "—"
+                hover[index][three_plus][2] = "Unavailable"
+    attribution = ("Settlement preview for 0–2 reworks"
+                   if settlement else "Observed lifetime batch returns · Unknown if unlinked")
     figure = intensity_chart(
         users, [*tiers, '<b>Total</b>'], {"Hours": (hours, labels)}, hover,
         "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>%{customdata[2]}"
-        "<br>Observed lifetime batch returns · Unknown if unlinked<extra></extra>",
-        "Rework intensity · video hours", is_dark,
+        f"<br>{attribution}<extra></extra>",
+        "Rework intensity · slicing hours" if settlement else "Rework intensity · video hours", is_dark,
         subtitle='', show_counts=False, total_column=True,
     )
     metadata = dict(figure.layout.meta or {})
@@ -330,9 +358,10 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         "metric": "verified_video_duration_seconds_by_observed_lifetime_return_tier",
         "verified_total_seconds": sum(totals) * 3600,
         "tier_duration_seconds": [value * 3600 for value in totals],
-        "unknown_duration_seconds": totals[-1] * 3600,
-        "attribution": "archived_batch_candidates" if completion_state == "Completed"
-                       else "unique_live_queue_batch_candidates",
+        "unknown_duration_seconds": None if unknown_unavailable else unknown_total * 3600,
+        "attribution": ("settlement_preview_0_to_2" if settlement else
+                        "archived_batch_candidates" if completion_state == "Completed" else
+                        "unique_live_queue_batch_candidates"),
         "direct_task_to_batch_proof": False,
         "date_scope": "selected_period" if completion_state == "Completed" else "current_queue",
         "evidence_warnings": warnings,

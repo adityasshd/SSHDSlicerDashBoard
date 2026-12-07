@@ -367,6 +367,10 @@ class DataManager:
     def prepare_dashboard_panels(self, start_date, end_date):
         """Prepare compact first-paint data during the scheduled capture."""
         from slicing_dashboard.reporting.dashboard_panels import KINDS, capture_panel
+        from slicing_dashboard.reporting.settlement_rework import capture_completed_rework
+
+        if not viewer_mode():
+            capture_completed_rework(self, start_date, end_date)
         failed = []
         for kind in KINDS:
             packet = capture_panel(self, kind, start_date, end_date)

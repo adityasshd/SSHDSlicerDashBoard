@@ -145,6 +145,10 @@ def frame_payload(frame, kind):
         # Preserve its reason separately from numeric cells so empty evidence
         # is not misrepresented as zero videos.
         packet['source_warnings'] = list(frame.attrs.get('source_warnings') or [])
+        if frame.attrs.get('settlement_rework'):
+            packet['settlement_rework'] = True
+            packet['settlement_missing_three_plus'] = frame.attrs.get('settlement_missing_three_plus', [])
+            packet['settlement_unknown_unavailable'] = frame.attrs.get('settlement_unknown_unavailable', False)
     return packet
 
 
@@ -156,6 +160,9 @@ def panel_frame(packet):
         if 'queue_complete' in data else [])
     result.attrs['source_warnings'] = list(data.get('source_warnings') or [])
     result.attrs['queue_complete'] = data.get('queue_complete', True)
+    result.attrs['settlement_rework'] = data.get('settlement_rework', False)
+    result.attrs['settlement_missing_three_plus'] = data.get('settlement_missing_three_plus', [])
+    result.attrs['settlement_unknown_unavailable'] = data.get('settlement_unknown_unavailable', False)
     return result
 
 

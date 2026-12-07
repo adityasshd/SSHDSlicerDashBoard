@@ -68,7 +68,7 @@ def test_newer_independent_completion_is_conserved_in_unknown():
     assert fig.layout.meta["unknown_duration_seconds"] == pytest.approx(935)
 
 
-def test_pending_uses_same_five_hour_columns_without_date_filter():
+def test_pending_hides_empty_unknown_column_without_date_filter():
     values = {tier: 0.0 for tier in TIERS}
     values["1 Rework"] = 2
     frame = pd.DataFrame([{
@@ -79,9 +79,27 @@ def test_pending_uses_same_five_hour_columns_without_date_filter():
     }])
     chart = build_rework_ratio_chart(frame, "2026-11-01", True,
                                      completion_state="Pending approvals")
-    assert list(chart.data[0].x) == [*TIERS, '<b>Total</b>']
+    assert list(chart.data[0].x) == [*TIERS[:-1], '<b>Total</b>']
     assert chart.layout.meta["date_scope"] == "current_queue"
     assert chart.layout.meta["verified_total_seconds"] == pytest.approx(7200)
+    assert chart.layout.meta["unknown_duration_seconds"] == 0
+
+
+@pytest.mark.parametrize("state", ["Completed", "Pending approvals"])
+def test_unknown_column_uses_only_selected_users(state):
+    unlinked = _fixture_frame().assign(**{"Completion State": state})
+    linked = unlinked.assign(
+        User="Komal", **{"Verified Tier Duration (hrs)": [dict.fromkeys(TIERS, 0.0) | {"No Rework": 1.0}],
+                         "Verified Total Seconds": 3600.0})
+    frame = pd.concat([unlinked, linked], ignore_index=True)
+    full = build_rework_ratio_chart(frame, "2026-11-01", True, completion_state=state)
+    selected = build_rework_ratio_chart(
+        frame, "2026-11-01", True, completion_state=state, selected_users=["Komal"])
+
+    assert "Unknown" in full.data[0].x
+    assert list(selected.data[0].x) == [*TIERS[:-1], "<b>Total</b>"]
+    assert selected.layout.meta["tier_duration_seconds"] == pytest.approx([3600, 0, 0, 0])
+    assert selected.layout.meta["verified_total_seconds"] == pytest.approx(3600)
 
 
 def test_legacy_numbers_alone_do_not_prove_return_tiers():
