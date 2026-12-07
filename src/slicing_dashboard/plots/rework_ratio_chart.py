@@ -296,6 +296,10 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         else:
             message = "Completed video duration unavailable for this period."
         return state_figure(message, is_dark)
+    if completion_state == "Completed":
+        by_user = {user: values for user, values in by_user.items() if any(values)}
+        if not by_user:
+            return state_figure("No completed slicing hours for the selection.", is_dark)
     users = sorted(by_user, key=lambda name: (-sum(by_user[name]), str(name).casefold()))
     hours, labels, hover = [], [], []
     for user in users:

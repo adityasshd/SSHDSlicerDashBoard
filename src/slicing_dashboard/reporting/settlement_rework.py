@@ -39,7 +39,7 @@ def _preview_seconds(value):
     return amount
 
 
-def preview_record(manager, payload, start, end, captured_at, aliases=None):
+def preview_record(manager, payload, start, end, captured_at):
     """Retain only account-level raw slicing seconds from complete, locked batch rows."""
     if (not isinstance(payload, dict)
             or payload.get("period_start") != start or payload.get("period_end") != end
@@ -83,7 +83,7 @@ def preview_record(manager, payload, start, end, captured_at, aliases=None):
     return {"id": _key(manager, start, end), "instance": scope_key(manager),
             "period_start": start, "period_end": end,
             "source": ENDPOINT, "sort_at": captured_at, "captured_at": captured_at,
-            "aliases": aliases or {}, "accounts": list(accounts.values())}
+            "accounts": list(accounts.values())}
 
 
 def saved_completed_rework(manager, start, end):
@@ -100,8 +100,7 @@ def saved_completed_rework(manager, start, end):
             return None
         by_person = defaultdict(lambda: [0.0, 0.0, 0.0])
         for account in record["accounts"]:
-            uid = account["user_id"]
-            name = record["aliases"].get(str(uid)) or _name(manager, uid, account["username"])
+            name = _name(manager, account["user_id"], account["username"])
             if name:
                 no_return, one_return, two_returns = account["seconds"]
                 for i, value in enumerate((no_return, one_return, two_returns)):
@@ -134,12 +133,7 @@ def capture_completed_rework(manager, start, end):
                                        params={"period_start": start, "period_end": end},
                                        timeout=8, follow_redirects=False)
         response.raise_for_status()
-        configured_aliases = store.get(f"{scope_key(manager)}:aliases") if (
-            existing or store.mongo is not None or store.engine is not None or store.path.is_file()
-        ) else None
-        record = preview_record(manager, response.json(), start, end, now.isoformat(),
-                                aliases={**(existing or {}).get("aliases", {}),
-                                         **(configured_aliases or {}).get("aliases", {})})
+        record = preview_record(manager, response.json(), start, end, now.isoformat())
         WorkflowStore(manager.db).save_newer(key, KIND, record)
     except httpx.HTTPStatusError as error:
         log.warning("Settlement preview unavailable: HTTP %s", error.response.status_code)

@@ -6,6 +6,7 @@ import pytest
 
 from slicing_dashboard.pages.dashboard_panels import render_panel, with_settlement_rework
 from slicing_dashboard.reporting.dashboard_panels import frame_payload
+from slicing_dashboard.reporting import settlement_rework
 from slicing_dashboard.reporting.settlement_rework import preview_record
 from slicing_dashboard.reporting.verified_duration_heatmaps import TIERS, _state_rows
 
@@ -54,7 +55,7 @@ def test_completed_view_preserves_legacy_three_plus_and_rebalances_unknown():
     saved = {"available": True, "request_id": "one", "captured_at": STAMP,
              "data": frame_payload(frame, "rework")}
     evidence = {"available": True, "start": START, "end": END,
-                "rows": [{"User": "A", "seconds": 100}]}
+                "rows": [{"User": "A", "seconds": 100}, {"User": "Inactive", "seconds": 0}]}
     merged, live = with_settlement_rework(request, saved, None, evidence)
     chart, _ = render_panel("rework", request, merged, live, None, 0, [],
                             completion_state="Completed")
@@ -62,6 +63,7 @@ def test_completed_view_preserves_legacy_three_plus_and_rebalances_unknown():
     assert chart.layout.meta["tier_duration_seconds"] == pytest.approx([35, 30, 20, 7, 28])
     assert chart.layout.meta["verified_total_seconds"] == pytest.approx(120)
     assert chart.data[0].customdata[1][3][-1] is None
+    assert list(chart.data[0].y) == ["A", "B", "<b>Total</b>"]
 
     stale = {**saved, "fallback": {"as_of_date": "2026-12-06", "requested_end": END}}
     merged, live = with_settlement_rework(request, stale, None, None)
@@ -69,3 +71,22 @@ def test_completed_view_preserves_legacy_three_plus_and_rebalances_unknown():
                             completion_state="Completed")
     assert chart.layout.meta["verified_total_seconds"] == pytest.approx(85)
     assert chart.data[0].customdata[-1][3][-1] is None
+
+
+def test_saved_preview_uses_shared_roster_even_for_older_override_records(monkeypatch):
+    manager = SimpleNamespace(
+        db=object(),
+        scraper=SimpleNamespace(_base_url="https://upstream.example"),
+        settings=SimpleNamespace(efficiency_leader_id=101),
+        _get_reporting_name=lambda uid, username: "Roster Name",
+    )
+    record = {
+        "period_start": START, "period_end": END, "captured_at": STAMP,
+        "source": settlement_rework.ENDPOINT, "aliases": {"202": "Old override"},
+        "accounts": [{"user_id": 202, "username": "Account", "seconds": [3600, 30, 0]}],
+    }
+    monkeypatch.setattr(settlement_rework, "WorkflowStore",
+                        lambda *args, **kwargs: SimpleNamespace(mongo=object(), get=lambda key: record))
+    assert settlement_rework.saved_completed_rework(manager, START, END) == {
+        "captured_at": STAMP, "seconds": {"Roster Name": [3600, 30, 0]},
+    }
