@@ -300,10 +300,17 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         by_user = {user: values for user, values in by_user.items() if any(values)}
         if not by_user:
             return state_figure("No completed slicing hours for the selection.", is_dark)
+    unknown = tiers.index("Unknown")
+    unknown_total = sum(values[unknown] for values in by_user.values())
+    unknown_unavailable = frame.attrs.get("settlement_unknown_unavailable", False)
+    visible_columns = list(range(len(tiers)))
+    if not unknown_unavailable and unknown_total == 0:
+        visible_columns.remove(unknown)
+    tiers = [tiers[column] for column in visible_columns]
     users = sorted(by_user, key=lambda name: (-sum(by_user[name]), str(name).casefold()))
     hours, labels, hover = [], [], []
     for user in users:
-        values = by_user[user]
+        values = [by_user[user][column] for column in visible_columns]
         row_total = sum(values)
         hours.append([*values, row_total])
         labels.append([format_seconds(value * 3600, compact=True) for value in [*values, row_total]])
@@ -319,7 +326,6 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
                  [["Total", 'Total', format_seconds(grand_total * 3600)]])
     users.append("<b>Total</b>")
     settlement = frame.attrs.get("settlement_rework", False)
-    unknown_unavailable = frame.attrs.get("settlement_unknown_unavailable", False)
     if unknown_unavailable:
         unknown = tiers.index("Unknown")
         for index in range(len(users)):
@@ -352,7 +358,7 @@ def _build_verified_hours(frame, is_dark, completion_state, selected, completed_
         "metric": "verified_video_duration_seconds_by_observed_lifetime_return_tier",
         "verified_total_seconds": sum(totals) * 3600,
         "tier_duration_seconds": [value * 3600 for value in totals],
-        "unknown_duration_seconds": None if unknown_unavailable else totals[-1] * 3600,
+        "unknown_duration_seconds": None if unknown_unavailable else unknown_total * 3600,
         "attribution": ("settlement_preview_0_to_2" if settlement else
                         "archived_batch_candidates" if completion_state == "Completed" else
                         "unique_live_queue_batch_candidates"),
